@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WeatherApp - Live Global Forecast</title>
+    <link rel="stylesheet" href="./shared/style.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="app-header">
+        <h1>WeatherPulse</h1>
+        <form id="search-form" class="search-row">
+          <input
+            type="text"
+            id="city-input"
+            class="search-input"
+            placeholder="Search any city (e.g., Hyderabad, London, Tokyo)..."
+            required
+          />
+          <button type="submit" class="btn">Search</button>
+        </form>
+        <!-- Saved Favorite Cities Pills -->
+        <div id="saved-cities" class="pill-group" style="margin-top: 12px;"></div>
+      </header>
+
+      <!-- Person A's Module: Current Weather Card -->
+      <section id="current-weather-box"></section>
+
+      <!-- Person B's Module: 7-Day Forecast Grid -->
+      <section style="margin-top: 24px;">
+        <h2 style="margin-bottom: 14px;">7-Day Forecast</h2>
+        <div id="forecast-grid" class="weather-grid"></div>
+      </section>
+    </main>
+
+    <script src="./shared/api.js"></script>
+    <script src="./current-weather/current.js"></script>
+    <script src="./forecast/forecast.js"></script>
+  </body>
+</html>
