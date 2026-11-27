@@ -6,11 +6,15 @@ function renderForecast(daily) {
   forecastGrid.innerHTML = daily.time
     .map((dateStr, idx) => {
       const dayName = new Date(dateStr).toLocaleDateString("en-US", { weekday: "short" });
+      const desc = getWeatherDescription(daily.weather_code.at(idx));
+      const maxTemp = Math.round(daily.temperature_2m_max.at(idx));
+      const minTemp = Math.round(daily.temperature_2m_min.at(idx));
+
       return `
         <div class="day-card">
           <strong>${dayName}</strong>
-          <p style="font-size: 0.8rem; color: var(--muted); margin: 6px 0;">${getWeatherDescription(daily.weather_code[idx])}</p>
-          <p><strong>${Math.round(daily.temperature_2m_max[idx])}°</strong> / ${Math.round(daily.temperature_2m_min[idx])}°</p>
+          <p style="font-size: 0.8rem; color: var(--muted); margin: 6px 0;">${desc}</p>
+          <p><strong>${maxTemp}°</strong> / ${minTemp}°</p>
         </div>
       `;
     })
