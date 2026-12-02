@@ -76,7 +76,7 @@ async function fetchWeatherByCity(cityName) {
   return parseWeatherData(weatherData, place.name + ", " + (place.country || ""));
 }
 
-async function fetchWeatherByCoords(lat, lon) {
+async function fetchWeatherByCoords(lat, lon, label) {
   const weatherRes = await fetch(buildForecastUrl(lat, lon));
   if (!weatherRes.ok) {
     throw new Error("Weather server error: " + weatherRes.status);
@@ -85,7 +85,7 @@ async function fetchWeatherByCoords(lat, lon) {
   const weatherData = await weatherRes.json();
   return parseWeatherData(
     weatherData,
-    "My GPS Location (" + lat.toFixed(2) + "°, " + lon.toFixed(2) + "°)"
+    label || "My GPS Location (" + lat.toFixed(2) + "°, " + lon.toFixed(2) + "°)"
   );
 }
 
@@ -101,10 +101,14 @@ async function fetchCitySuggestions(query) {
   }
 
   const geoData = await geoRes.json();
-  return (geoData.results || []).map((place) => ({
-    label: [place.name, place.admin1, place.country].filter(Boolean).join(", "),
-    value: place.name
-  }));
+  return (geoData.results || [])
+    .filter((place) => Number.isFinite(place.latitude) && Number.isFinite(place.longitude))
+    .map((place) => ({
+      label: [place.name, place.admin1, place.country].filter(Boolean).join(", "),
+      value: place.name,
+      lat: place.latitude,
+      lon: place.longitude
+    }));
 }
 
 function getWindDirection(degrees) {

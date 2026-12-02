@@ -8,11 +8,15 @@ const refreshBtn = document.getElementById("refreshBtn");
 const clearHistoryBtn = document.getElementById("clearHistoryBtn");
 
 const suggestionMap = new Map();
+const DEFAULT_CITY = "";
+const AUTO_REFRESH_MS = 60 * 1000;
 
-let activeCity = "Hyderabad";
+let activeCity = DEFAULT_CITY;
 let latestRequest = 0;
 let suggestionTimer = 0;
 let suggestionRequest = 0;
+let hasLiveData = true;
+let lastUpdatedAt = 0;
 let refreshWeather = (silent) => loadCityWeather(activeCity, silent);
 
 function getUnit() {
@@ -28,6 +32,36 @@ function metric(value, suffix) {
     return "--";
   }
   return Math.round(value) + suffix;
+}
+
+function readLastLocation() {
+  try {
+    const parsed = JSON.parse(readLocal("weather_last_location"));
+    if (
+      parsed &&
+      parsed.type === "coords" &&
+      Number.isFinite(parsed.lat) &&
+      Number.isFinite(parsed.lon)
+    ) {
+      return {
+        type: "coords",
+        lat: parsed.lat,
+        lon: parsed.lon,
+        label: typeof parsed.label === "string" ? parsed.label.trim() : "",
+        saveLabel: typeof parsed.saveLabel === "string" ? parsed.saveLabel.trim() : ""
+      };
+    }
+    if (parsed && parsed.type === "city" && typeof parsed.city === "string" && parsed.city.trim()) {
+      return { type: "city", city: parsed.city.trim() };
+    }
+  } catch {
+    return { type: "city", city: DEFAULT_CITY };
+  }
+  return { type: "city", city: DEFAULT_CITY };
+}
+
+function rememberLocation(location) {
+  writeLocal("weather_last_location", JSON.stringify(location));
 }
 
 function applyTheme(theme) {
@@ -112,7 +146,7 @@ function renderCurrentCard(data, saveLabel) {
   currentBox.innerHTML =
     '<div class="hero-card">' +
       '<div class="hero-main">' +
-        '<span class="live-badge"><span class="live-dot" aria-hidden="true"></span>Live reading &bull; Updated ' + escapeHtml(updatedTime) + "</span>" +
+        '<span class="live-badge"><span class="live-dot" aria-hidden="true"></span>Live reading &bull; Updated ' + escapeHtml(updatedTime) + " &bull; Auto-refresh</span>" +
         "<h2>" + escapeHtml(data.city) + "</h2>" +
         '<p class="hero-desc">' + escapeHtml(getWeatherDescription(c.weather_code)) + " &bull; " + (isDay ? "Daytime" : "Night") + "</p>" +
         '<div class="hero-meta">' + meta + "</div>" +
@@ -160,9 +194,10 @@ async function loadCityWeather(cityName, silent, remember) {
 
   const requestId = ++latestRequest;
   activeCity = normalizedCity;
-  refreshWeather = (quiet) => loadCityWeather(activeCity, quiet);
+  refreshWeather = (quiet) => loadCityWeather(normalizedCity, quiet);
 
   if (!silent) {
+    hasLiveData = false;
     showLoading("Loading live weather for " + normalizedCity + "...");
     showDataSkeletons();
   }
@@ -170,6 +205,10 @@ async function loadCityWeather(cityName, silent, remember) {
   try {
     const data = await fetchWeatherByCity(normalizedCity);
     if (requestId !== latestRequest) return;
+
+    hasLiveData = true;
+    lastUpdatedAt = Date.now();
+    rememberLocation({ type: "city", city: normalizedCity });
 
     if (remember) {
       addSearchHistory(normalizedCity);
@@ -181,28 +220,56 @@ async function loadCityWeather(cityName, silent, remember) {
     renderCurrentCard(data, normalizedCity);
   } catch (err) {
     if (requestId !== latestRequest) return;
+    if (silent) return;
+    hasLiveData = false;
     if (typeof clearForecast === "function") clearForecast();
     showError(err.message || "Unable to load weather.", () => loadCityWeather(normalizedCity));
   }
 }
 
-async function loadCoordsWeather(lat, lon, silent) {
+async function loadCoordsWeather(lat, lon, silent, saveLabel, location, remember) {
   const requestId = ++latestRequest;
-  refreshWeather = (quiet) => loadCoordsWeather(lat, lon, quiet);
+  const storedLocation = location || { type: "coords", lat: lat, lon: lon };
+  const displayLabel = typeof storedLocation.label === "string" ? storedLocation.label.trim() : "";
+  const normalizedSaveLabel = typeof saveLabel === "string" ? saveLabel.trim() : "";
+
+  refreshWeather = (quiet) =>
+    loadCoordsWeather(lat, lon, quiet, normalizedSaveLabel, storedLocation);
 
   if (!silent) {
-    showLoading("Detecting weather at your location...");
+    hasLiveData = false;
+    showLoading(
+      displayLabel
+        ? "Loading live weather for " + displayLabel + "..."
+        : "Detecting weather at your location..."
+    );
     showDataSkeletons();
   }
 
   try {
-    const data = await fetchWeatherByCoords(lat, lon);
+    const data = await fetchWeatherByCoords(lat, lon, displayLabel);
     if (requestId !== latestRequest) return;
-    renderCurrentCard(data, null);
+
+    hasLiveData = true;
+    lastUpdatedAt = Date.now();
+    rememberLocation(storedLocation);
+
+    if (remember && normalizedSaveLabel) {
+      addSearchHistory(normalizedSaveLabel);
+      if (typeof renderRecentSearches === "function") {
+        renderRecentSearches();
+      }
+    }
+
+    renderCurrentCard(data, normalizedSaveLabel || null);
   } catch (err) {
     if (requestId !== latestRequest) return;
+    if (silent) return;
+    hasLiveData = false;
     if (typeof clearForecast === "function") clearForecast();
-    showError(err.message || "Unable to load weather.", () => loadCoordsWeather(lat, lon));
+    showError(err.message || "Unable to load weather.", () =>
+      loadCoordsWeather(lat, lon, false, normalizedSaveLabel, storedLocation)
+    );
   }
 }
 
@@ -243,7 +310,7 @@ function scheduleCitySuggestions() {
       suggestionMap.clear();
       citySuggestions.innerHTML = suggestions
         .map((item) => {
-          suggestionMap.set(item.label, item.value);
+          suggestionMap.set(item.label, item);
           return '<option value="' + escapeHtml(item.label) + '"></option>';
         })
         .join("");
@@ -260,13 +327,37 @@ searchForm.addEventListener("submit", (event) => {
   const label = cityInput.value.trim();
   if (!label) return;
 
-  const query = suggestionMap.get(label) || label;
+  const suggestion = suggestionMap.get(label);
   window.clearTimeout(suggestionTimer);
   suggestionRequest += 1;
   cityInput.value = "";
   citySuggestions.innerHTML = "";
   suggestionMap.clear();
-  loadCityWeather(query, false, true);
+
+  if (
+    suggestion &&
+    Number.isFinite(suggestion.lat) &&
+    Number.isFinite(suggestion.lon)
+  ) {
+    const location = {
+      type: "coords",
+      lat: suggestion.lat,
+      lon: suggestion.lon,
+      label: suggestion.label,
+      saveLabel: suggestion.value
+    };
+    loadCoordsWeather(
+      suggestion.lat,
+      suggestion.lon,
+      false,
+      suggestion.value,
+      location,
+      true
+    );
+    return;
+  }
+
+  loadCityWeather(suggestion ? suggestion.value : label, false, true);
 });
 
 cityInput.addEventListener("input", scheduleCitySuggestions);
@@ -302,7 +393,46 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+const initialLocation = readLastLocation();
+
 initTheme();
 initUnit();
-loadCityWeather(activeCity);
-setInterval(() => refreshWeather(true), 5 * 60 * 1000);
+
+if (initialLocation.type === "coords") {
+  loadCoordsWeather(
+    initialLocation.lat,
+    initialLocation.lon,
+    false,
+    initialLocation.saveLabel,
+    {
+      type: "coords",
+      lat: initialLocation.lat,
+      lon: initialLocation.lon,
+      label: initialLocation.label,
+      saveLabel: initialLocation.saveLabel
+    }
+  );
+} else {
+  activeCity = initialLocation.city;
+  loadCityWeather(initialLocation.city);
+}
+
+function refreshIfStale() {
+  if (hasLiveData && Date.now() - lastUpdatedAt >= AUTO_REFRESH_MS) {
+    refreshWeather(true);
+  }
+}
+
+setInterval(() => {
+  if (!document.hidden && hasLiveData) {
+    refreshWeather(true);
+  }
+}, AUTO_REFRESH_MS);
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    refreshIfStale();
+  }
+});
+
+window.addEventListener("online", refreshIfStale);
