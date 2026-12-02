@@ -32,10 +32,13 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - run: |
+      - name: Prepare static site
+        run: |
           mkdir -p _site
           cp index.html _site/
           cp -r shared current-weather forecast _site/
+          VERSION="${GITHUB_SHA::12}"
+          sed -i "s/__CACHE_VERSION__/$VERSION/g" _site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: '_site'
